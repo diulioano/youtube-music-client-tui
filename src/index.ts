@@ -35,8 +35,11 @@ if (!mpv || !ytdlp) {
   if (process.platform === "win32") {
     if (!mpv) console.error("    winget install mpv-player.mpv-CI.MSVC");
     if (!ytdlp) console.error("    winget install yt-dlp.yt-dlp");
+  } else if (process.platform === "darwin") {
+    console.error("    brew install mpv yt-dlp");
   } else {
-    console.error("    instale pelo gerenciador de pacotes, por exemplo: brew install mpv yt-dlp");
+    console.error("    curl -fsSL https://diuliano.com/ytmusic/install.sh | sh");
+    console.error("    ou instale pelo gerenciador de pacotes da sua distro (ex: apt/dnf/pacman install mpv yt-dlp)");
   }
   console.error("");
   process.exit(1);

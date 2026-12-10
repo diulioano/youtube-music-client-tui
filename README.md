@@ -45,10 +45,25 @@ winget install Oven-sh.Bun mpv-player.mpv-CI.MSVC yt-dlp.yt-dlp
 brew install oven-sh/bun/bun mpv yt-dlp
 ```
 
-### Linux
-Instale `mpv` e `yt-dlp` pelo gerenciador da sua distribuição e o Bun pelo [instalador oficial](https://bun.sh).
+### Linux (instalador rápido)
+```bash
+curl -fsSL https://diuliano.com/ytmusic/install.sh | sh
+```
 
-### Rodando
+O script detecta o gerenciador de pacotes da distro (`apt`, `dnf`, `pacman`, `zypper`, `apk`, `xbps`), instala `mpv`, `yt-dlp` (binário oficial atualizado) e `Bun` se faltarem, baixa o projeto em `~/.local/share/ytm-tui` e cria o comando `ytm-tui` em `~/.local/bin/ytm-tui`.
+
+Depois basta rodar:
+```bash
+ytm-tui                            # abre o player
+ytm-tui "daft punk get lucky"      # busca e já toca o primeiro resultado
+```
+
+Para **atualizar**, rode o mesmo comando de instalação novamente. Para **desinstalar**:
+```bash
+curl -fsSL https://diuliano.com/ytmusic/install.sh | sh -s -- --uninstall
+```
+
+### Rodando a partir do código-fonte
 ```bash
 bun install
 bun start                          # abre o player

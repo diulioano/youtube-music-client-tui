@@ -9,11 +9,27 @@ import { clamp } from "./util";
 
 const IS_WIN = process.platform === "win32";
 
-/** Finds an executable on PATH, or where winget/scoop put it when PATH is stale. */
+/** Finds an executable on PATH, or in common user install dirs when PATH is stale. */
 export function findExecutable(name: string): string | null {
   const onPath = Bun.which(name);
   if (onPath) return onPath;
-  if (!IS_WIN) return null;
+  if (!IS_WIN) {
+    const unixCandidates = [
+      path.join(os.homedir(), ".local", "bin", name),
+      path.join("/usr/local/bin", name),
+      path.join("/opt/homebrew/bin", name),
+    ];
+    return (
+      unixCandidates.find((c) => {
+        try {
+          fs.accessSync(c, fs.constants.X_OK);
+          return fs.statSync(c).isFile();
+        } catch {
+          return false;
+        }
+      }) ?? null
+    );
+  }
   const exe = `${name}.exe`;
   const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
   const candidates = [

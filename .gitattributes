@@ -1,0 +1,2 @@
+# Preserve LF line endings for shell scripts so Linux installers never fail on CRLF.
+*.sh text eol=lf
