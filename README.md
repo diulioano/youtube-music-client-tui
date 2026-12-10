@@ -11,28 +11,13 @@
 [![Audio](https://img.shields.io/badge/Audio-mpv%20%2B%20yt--dlp-5b2c6f)](https://mpv.io/)
 [![Security](https://img.shields.io/badge/Auth-AES--256--GCM%20%2B%20scrypt-2e7d32)](#conta-do-youtube-e-segurança)
 
+<br /><br />
+
+<img src="assets/preview.png" alt="ytm-tui tocando Hurt — NewJeans" width="820" />
+
+*Captura real do app rodando com **Hurt — NewJeans** (capa em blocos de quadrante 2×2 e equalizador reativo ao áudio do `mpv`).*
+
 </div>
-
-```text
-                        ╭──────────────────────────────╮
-                        │ ▗▄▆█▓▒░  ▓▓▓▓▓▓▓▓  ░▒▓█▆▄▖  │
-                        │ ▐█▓▒░  ▄██████████▄  ░▒▓█▌  │
-                        │ ▐█▒░  ██████████████  ░▒█▌  │
-                        │ ▐█░  ████  ╭──╮  ████  ░█▌  │
-                        │ ▐█▒░  ████ ╰──╯ ████  ░▒█▌  │
-                        │ ▐█▓▒░  ▀██████████▀  ░▒▓█▌  │
-                        │ ▝▀▆█▓▒░  ▓▓▓▓▓▓▓▓  ░▒▓█▆▀▘  │
-                        ╰──────────────────────────────╯
-
-                                   Get Lucky
-                      Daft Punk • Random Access Memories
-
-                        ▁ ▃ ▆ █ ▅ ▂ ▄ ▇ █ ▆ ▃ ▅ ▇ ▄ ▂
-                   1:42 ━━━━━━━━━━━━━●───────────────── 6:09
-                   ∞ rádio       ◂◂   ❚❚   ▸▸        ♪ 70%
-
-  ● sua conta                                                      ? ajuda
-```
 
 ---
 
