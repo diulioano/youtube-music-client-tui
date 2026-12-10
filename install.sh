@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# ytm-tui installer for Linux (and macOS)
+# ytm-tui rootless installer for Linux (and macOS) — no sudo required.
 # Usage:
 #   curl -fsSL https://diuliano.com/ytmusic/install.sh | sh
 #   curl -fsSL https://diuliano.com/ytmusic/install.sh | sh -s -- --uninstall
@@ -11,12 +11,16 @@ REF="${YTM_REF:-main}"
 REPO_URL="${YTM_REPO_URL:-https://github.com/${REPO}.git}"
 TARBALL_URL="${YTM_TARBALL_URL:-https://github.com/${REPO}/archive/${REF}.tar.gz}"
 INSTALL_DIR="${YTM_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ytm-tui}"
+APP_DIR=""
+VENDOR_DIR=""
+VENDOR_BIN_DIR=""
 BIN_DIR="${YTM_BIN_DIR:-$HOME/.local/bin}"
 SKIP_DEPS="${YTM_SKIP_DEPS:-0}"
 ACTION="install"
 TMP_DIR=""
-PKG_MANAGER=""
-APT_UPDATED=0
+OS=""
+ARCH=""
+BUN_BIN=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_RESET='\033[0m'
@@ -50,14 +54,15 @@ trap cleanup EXIT INT TERM
 
 usage() {
   cat <<EOF
-ytm-tui installer
+ytm-tui installer (sem sudo)
 
 Uso:
   install.sh [opções]
 
 Opções:
-  --uninstall       Remove ytm-tui (mantém ~/.ytm-tui.json e ~/.ytm-tui-auth.json)
-  --skip-deps       Não tenta instalar mpv, yt-dlp ou Bun automaticamente
+  --uninstall       Remove ytm-tui e dependências portáteis baixadas por ele
+                    (mantém ~/.ytm-tui.json e ~/.ytm-tui-auth.json)
+  --skip-deps       Não baixa mpv, yt-dlp ou Bun automaticamente
   --dir <caminho>   Diretório de instalação (padrão: $INSTALL_DIR)
   --bin-dir <dir>   Diretório do executável (padrão: $BIN_DIR)
   --branch <ref>    Branch, tag ou commit do repositório (padrão: $REF)
@@ -106,6 +111,12 @@ parse_args() {
   done
 }
 
+init_paths() {
+  APP_DIR="$INSTALL_DIR/app"
+  VENDOR_DIR="$INSTALL_DIR/vendor"
+  VENDOR_BIN_DIR="$VENDOR_DIR/bin"
+}
+
 has_cmd() {
   command -v "$1" >/dev/null 2>&1
 }
@@ -133,69 +144,6 @@ detect_os() {
   esac
 }
 
-detect_pkg_manager() {
-  if [ "$OS" = "Darwin" ]; then
-    if has_cmd brew; then PKG_MANAGER="brew"; fi
-    return
-  fi
-
-  for pm in apt-get dnf pacman zypper apk xbps-install; do
-    if has_cmd "$pm"; then
-      PKG_MANAGER="$pm"
-      return
-    fi
-  done
-}
-
-run_as_root() {
-  if [ "$(id -u)" -eq 0 ]; then
-    "$@"
-  elif has_cmd sudo; then
-    sudo "$@"
-  elif has_cmd doas; then
-    doas "$@"
-  else
-    die "Permissão de administrador necessária para executar: $* (instale sudo/doas ou instale os pacotes manualmente)"
-  fi
-}
-
-install_system_pkgs() {
-  [ $# -gt 0 ] || return 0
-  [ -n "$PKG_MANAGER" ] || die "Gerenciador de pacotes não detectado. Instale manualmente: $*"
-
-  info "Instalando pacotes do sistema ($PKG_MANAGER): $*"
-  case "$PKG_MANAGER" in
-    apt-get)
-      if [ "$APT_UPDATED" -eq 0 ]; then
-        run_as_root apt-get update
-        APT_UPDATED=1
-      fi
-      run_as_root apt-get install -y "$@"
-      ;;
-    dnf)
-      run_as_root dnf install -y "$@"
-      ;;
-    pacman)
-      run_as_root pacman -Sy --noconfirm --needed "$@"
-      ;;
-    zypper)
-      run_as_root zypper --non-interactive install "$@"
-      ;;
-    apk)
-      run_as_root apk add "$@"
-      ;;
-    xbps-install)
-      run_as_root xbps-install -Sy "$@"
-      ;;
-    brew)
-      brew install "$@"
-      ;;
-    *)
-      die "Gerenciador de pacotes não suportado: $PKG_MANAGER"
-      ;;
-  esac
-}
-
 download_file() {
   dl_url="$1"
   dl_dest="$2"
@@ -208,6 +156,33 @@ download_file() {
   fi
 }
 
+download_text() {
+  if has_cmd curl; then
+    curl -fsSL -H "User-Agent: ytm-tui-installer" "$1"
+  elif has_cmd wget; then
+    wget -qO- --header="User-Agent: ytm-tui-installer" "$1"
+  else
+    die "É necessário curl ou wget para baixar arquivos."
+  fi
+}
+
+extract_zip() {
+  zip_src="$1"
+  zip_dst="$2"
+  mkdir -p "$zip_dst"
+  if has_cmd unzip; then
+    unzip -qo "$zip_src" -d "$zip_dst"
+  elif has_cmd python3; then
+    python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$zip_src" "$zip_dst"
+  elif has_cmd bsdtar; then
+    bsdtar -xf "$zip_src" -C "$zip_dst"
+  elif has_cmd 7z; then
+    7z x -y "-o$zip_dst" "$zip_src" >/dev/null
+  else
+    return 1
+  fi
+}
+
 find_bun() {
   if has_cmd bun; then
     command -v bun
@@ -215,74 +190,98 @@ find_bun() {
     printf '%s\n' "$BUN_INSTALL/bin/bun"
   elif [ -x "$HOME/.bun/bin/bun" ]; then
     printf '%s\n' "$HOME/.bun/bin/bun"
+  elif [ -x "$VENDOR_BIN_DIR/bun" ]; then
+    printf '%s\n' "$VENDOR_BIN_DIR/bun"
   else
     return 1
   fi
 }
 
-ensure_dependencies() {
-  if [ "$SKIP_DEPS" = "1" ]; then
-    warn "Pulando instalação automática de dependências (--skip-deps)."
+is_musl() {
+  if [ -e /etc/alpine-release ]; then
+    return 0
+  fi
+  if has_cmd ldd && ldd --version 2>&1 | grep -qi musl; then
+    return 0
+  fi
+  return 1
+}
+
+cpu_has_avx2() {
+  [ -r /proc/cpuinfo ] && grep -qiE '(^|[[:space:]])avx2([[:space:]]|$)' /proc/cpuinfo
+}
+
+install_bun() {
+  if BUN_BIN="$(find_bun)"; then
+    ok "Bun disponível ($("$BUN_BIN" --version))"
     return 0
   fi
 
-  detect_pkg_manager
-
-  # Collect missing system packages in one pass.
-  missing_pkgs=""
-  if ! has_cmd mpv; then
-    missing_pkgs="$missing_pkgs mpv"
-  fi
-  if ! has_cmd curl && ! has_cmd wget; then
-    missing_pkgs="$missing_pkgs curl"
-  fi
-  if ! find_bun >/dev/null 2>&1; then
-    if ! has_cmd curl; then
-      case " $missing_pkgs " in
-        *" curl "*) ;;
-        *) missing_pkgs="$missing_pkgs curl" ;;
-      esac
-    fi
-    if ! has_cmd unzip; then
-      missing_pkgs="$missing_pkgs unzip"
-    fi
-    if ! has_cmd bash; then
-      missing_pkgs="$missing_pkgs bash"
-    fi
-  fi
-
-  if [ -n "$missing_pkgs" ]; then
-    # shellcheck disable=SC2086
-    install_system_pkgs $missing_pkgs
-  fi
-
-  if has_cmd mpv; then
-    ok "mpv disponível ($(command -v mpv))"
-  else
-    die "mpv não encontrado após instalação. Instale o mpv manualmente e tente novamente."
-  fi
-
-  # Install yt-dlp (prefer latest official standalone binary on Linux so YouTube extraction stays up to date).
-  if has_cmd yt-dlp || [ -x "$BIN_DIR/yt-dlp" ]; then
-    ytdlp_path="$(command -v yt-dlp 2>/dev/null || printf '%s' "$BIN_DIR/yt-dlp")"
-    ok "yt-dlp disponível ($ytdlp_path)"
-  else
-    install_ytdlp
-  fi
-
-  # Install Bun if missing.
-  if BUN_BIN="$(find_bun)"; then
-    ok "Bun disponível ($("$BUN_BIN" --version))"
-  else
-    info "Instalando Bun..."
+  # Prefer official installer when unzip + bash are already available (runs without sudo).
+  if has_cmd curl && has_cmd unzip && has_cmd bash; then
+    info "Instalando Bun (sem sudo)..."
     curl -fsSL https://bun.sh/install | bash
-    BUN_BIN="$(find_bun)" || die "Bun foi instalado, mas o binário não foi encontrado em ~/.bun/bin/bun."
-    ok "Bun instalado ($("$BUN_BIN" --version))"
+    if BUN_BIN="$(find_bun)"; then
+      ok "Bun instalado ($("$BUN_BIN" --version))"
+      return 0
+    fi
   fi
+
+  # Fallback: download Bun release zip directly and extract with python3/bsdtar/7z (no unzip/sudo needed).
+  bun_target=""
+  if [ "$OS" = "Linux" ]; then
+    case "$ARCH" in
+      x86_64|amd64)
+        bun_target="bun-linux-x64"
+        if is_musl; then bun_target="${bun_target}-musl"; fi
+        if ! cpu_has_avx2; then bun_target="${bun_target}-baseline"; fi
+        ;;
+      aarch64|arm64)
+        bun_target="bun-linux-aarch64"
+        if is_musl; then bun_target="${bun_target}-musl"; fi
+        ;;
+    esac
+  elif [ "$OS" = "Darwin" ]; then
+    case "$ARCH" in
+      arm64|aarch64) bun_target="bun-darwin-aarch64" ;;
+      x86_64|amd64)  bun_target="bun-darwin-x64" ;;
+    esac
+  fi
+
+  [ -n "$bun_target" ] || die "Arquitetura não suportada para download automático do Bun ($OS/$ARCH). Instale em https://bun.sh"
+
+  info "Baixando Bun ($bun_target) sem sudo..."
+  bun_zip="$TMP_DIR/${bun_target}.zip"
+  bun_extract="$TMP_DIR/bun-extract"
+  download_file "https://github.com/oven-sh/bun/releases/latest/download/${bun_target}.zip" "$bun_zip"
+  extract_zip "$bun_zip" "$bun_extract" || die "Não foi possível extrair o Bun (precisa de unzip, python3 ou bsdtar)."
+
+  bun_extracted="$(find "$bun_extract" -type f -name bun | head -n 1)"
+  [ -n "$bun_extracted" ] || die "Binário 'bun' não encontrado no arquivo baixado."
+
+  bun_home="${BUN_INSTALL:-$HOME/.bun}/bin"
+  mkdir -p "$bun_home"
+  chmod +x "$bun_extracted"
+  mv "$bun_extracted" "$bun_home/bun"
+  BUN_BIN="$bun_home/bun"
+  ok "Bun instalado em $BUN_BIN ($("$BUN_BIN" --version))"
 }
 
 install_ytdlp() {
-  mkdir -p "$BIN_DIR"
+  if has_cmd yt-dlp; then
+    ok "yt-dlp disponível ($(command -v yt-dlp))"
+    return 0
+  fi
+  if [ -x "$VENDOR_BIN_DIR/yt-dlp" ]; then
+    ok "yt-dlp disponível ($VENDOR_BIN_DIR/yt-dlp)"
+    return 0
+  fi
+  if [ -x "$BIN_DIR/yt-dlp" ]; then
+    ok "yt-dlp disponível ($BIN_DIR/yt-dlp)"
+    return 0
+  fi
+
+  mkdir -p "$VENDOR_BIN_DIR"
   ytdlp_asset=""
 
   if [ "$OS" = "Linux" ]; then
@@ -292,47 +291,176 @@ install_ytdlp() {
       armv7l|armv7*)  ytdlp_asset="yt-dlp_linux_armv7l" ;;
     esac
   elif [ "$OS" = "Darwin" ]; then
-    if [ "$PKG_MANAGER" = "brew" ]; then
-      install_system_pkgs yt-dlp
-      ok "yt-dlp instalado via Homebrew"
-      return 0
-    fi
     ytdlp_asset="yt-dlp_macos"
   fi
 
+  ytdlp_tmp="$TMP_DIR/yt-dlp"
   if [ -n "$ytdlp_asset" ]; then
-    info "Baixando yt-dlp oficial ($ytdlp_asset)..."
-    ytdlp_tmp="$TMP_DIR/yt-dlp"
+    info "Baixando yt-dlp oficial ($ytdlp_asset, sem sudo)..."
     download_file "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${ytdlp_asset}" "$ytdlp_tmp"
-    chmod +x "$ytdlp_tmp"
-    mv "$ytdlp_tmp" "$BIN_DIR/yt-dlp"
-    ok "yt-dlp instalado em $BIN_DIR/yt-dlp"
-    return 0
-  fi
-
-  if has_cmd python3; then
-    info "Baixando yt-dlp (zipimport)..."
-    ytdlp_tmp="$TMP_DIR/yt-dlp"
+  elif has_cmd python3; then
+    info "Baixando yt-dlp (zipimport, sem sudo)..."
     download_file "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" "$ytdlp_tmp"
-    chmod +x "$ytdlp_tmp"
-    mv "$ytdlp_tmp" "$BIN_DIR/yt-dlp"
-    ok "yt-dlp instalado em $BIN_DIR/yt-dlp"
+  else
+    die "Não há binário pré-compilado do yt-dlp para $OS/$ARCH e python3 não foi encontrado."
+  fi
+
+  chmod +x "$ytdlp_tmp"
+  mv "$ytdlp_tmp" "$VENDOR_BIN_DIR/yt-dlp"
+  ok "yt-dlp instalado em $VENDOR_BIN_DIR/yt-dlp"
+}
+
+resolve_mpv_appimage_url() {
+  mpv_arch="$1"
+  mpv_url=""
+
+  # 1) Try GitHub API latest release.
+  api_body="$(download_text "https://api.github.com/repos/pkgforge-dev/mpv-AppImage/releases/latest" 2>/dev/null || true)"
+  if [ -n "$api_body" ]; then
+    mpv_url="$(printf '%s\n' "$api_body" \
+      | grep -o "https://github\.com/pkgforge-dev/mpv-AppImage/releases/download/[^\"]*anylinux-${mpv_arch}\.AppImage\"" \
+      | head -n 1 \
+      | sed 's/"$//')"
+  fi
+
+  # 2) Fallback without API rate limit via expanded_assets page.
+  if [ -z "$mpv_url" ] && has_cmd curl; then
+    latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/pkgforge-dev/mpv-AppImage/releases/latest" 2>/dev/null || true)"
+    if [ -n "$latest_url" ]; then
+      expanded_url="$(printf '%s' "$latest_url" | sed 's|/releases/tag/|/releases/expanded_assets/|')"
+      html_body="$(download_text "$expanded_url" 2>/dev/null || true)"
+      rel_path="$(printf '%s\n' "$html_body" \
+        | grep -o "/pkgforge-dev/mpv-AppImage/releases/download/[^\"]*anylinux-${mpv_arch}\.AppImage\"" \
+        | head -n 1 \
+        | sed 's/"$//')"
+      if [ -n "$rel_path" ]; then
+        mpv_url="https://github.com${rel_path}"
+      fi
+    fi
+  fi
+
+  [ -n "$mpv_url" ] || return 1
+  printf '%s\n' "$mpv_url"
+}
+
+install_mpv() {
+  if has_cmd mpv; then
+    ok "mpv disponível ($(command -v mpv))"
+    return 0
+  fi
+  if [ -x "$VENDOR_BIN_DIR/mpv" ] && "$VENDOR_BIN_DIR/mpv" --version >/dev/null 2>&1; then
+    ok "mpv portátil disponível ($VENDOR_BIN_DIR/mpv)"
     return 0
   fi
 
-  install_system_pkgs yt-dlp
-  ok "yt-dlp instalado via $PKG_MANAGER"
+  if [ "$OS" = "Darwin" ]; then
+    if has_cmd brew; then
+      info "Instalando mpv via Homebrew (sem sudo)..."
+      brew install mpv
+      ok "mpv instalado via Homebrew"
+      return 0
+    fi
+    die "mpv não encontrado. Instale via Homebrew: brew install mpv"
+  fi
+
+  mpv_arch=""
+  case "$ARCH" in
+    x86_64|amd64)  mpv_arch="x86_64" ;;
+    aarch64|arm64) mpv_arch="aarch64" ;;
+  esac
+  [ -n "$mpv_arch" ] || die "Não há mpv portátil para $OS/$ARCH. Instale o mpv pelo gerenciador da sua distro."
+
+  info "Baixando mpv portátil ($mpv_arch, sem sudo e sem FUSE)..."
+  mpv_url="$(resolve_mpv_appimage_url "$mpv_arch")" || die "Não consegui descobrir a URL da última release do mpv portátil."
+  mpv_appimage="$TMP_DIR/mpv.AppImage"
+  download_file "$mpv_url" "$mpv_appimage"
+  chmod +x "$mpv_appimage"
+
+  mkdir -p "$VENDOR_DIR" "$VENDOR_BIN_DIR"
+  mpv_extract_parent="$TMP_DIR/mpv-extract"
+  mkdir -p "$mpv_extract_parent"
+
+  # Extract once so startup is instant and works without FUSE (WSL, containers, etc.).
+  if (cd "$mpv_extract_parent" && "$mpv_appimage" --appimage-extract >/dev/null 2>&1); then
+    mpv_extracted=""
+    if [ -d "$mpv_extract_parent/squashfs-root" ]; then
+      mpv_extracted="$mpv_extract_parent/squashfs-root"
+    else
+      for d in "$mpv_extract_parent"/*; do
+        if [ -d "$d" ] && [ -x "$d/AppRun" ]; then
+          mpv_extracted="$d"
+          break
+        fi
+      done
+    fi
+
+    if [ -n "$mpv_extracted" ] && [ -x "$mpv_extracted/AppRun" ]; then
+      # Remove interactive self-updater and bundled yt-dlp downloader hooks.
+      rm -f "$mpv_extracted/bin/"*self-updater*.hook "$mpv_extracted/bin/"*get-yt-dlp*.hook
+      rm -rf "$VENDOR_DIR/mpv"
+      mv "$mpv_extracted" "$VENDOR_DIR/mpv"
+
+      q_mpv_apprun="$(sh_quote "$VENDOR_DIR/mpv/AppRun")"
+      cat >"$VENDOR_BIN_DIR/mpv" <<EOF
+#!/usr/bin/env sh
+exec $q_mpv_apprun "\$@"
+EOF
+      chmod +x "$VENDOR_BIN_DIR/mpv"
+
+      if "$VENDOR_BIN_DIR/mpv" --version >/dev/null 2>&1; then
+        ok "mpv portátil instalado em $VENDOR_DIR/mpv"
+        return 0
+      fi
+    fi
+  fi
+
+  # Fallback: run the uruntime AppImage directly with extract-and-run.
+  warn "Extração estática falhou; configurando mpv AppImage com URUNTIME_EXTRACT=1..."
+  rm -rf "$VENDOR_DIR/mpv"
+  mv "$mpv_appimage" "$VENDOR_DIR/mpv.AppImage"
+  q_mpv_img="$(sh_quote "$VENDOR_DIR/mpv.AppImage")"
+  cat >"$VENDOR_BIN_DIR/mpv" <<EOF
+#!/usr/bin/env sh
+URUNTIME_EXTRACT=1 exec $q_mpv_img "\$@"
+EOF
+  chmod +x "$VENDOR_BIN_DIR/mpv"
+  ok "mpv portátil instalado em $VENDOR_DIR/mpv.AppImage"
+}
+
+ensure_dependencies() {
+  if [ "$SKIP_DEPS" = "1" ]; then
+    warn "Pulando instalação automática de dependências (--skip-deps)."
+    return 0
+  fi
+
+  install_mpv
+  install_ytdlp
+  install_bun
 }
 
 fetch_source() {
   ensure_safe_dir "$INSTALL_DIR"
-  mkdir -p "$(dirname "$INSTALL_DIR")"
+  mkdir -p "$INSTALL_DIR"
+
+  # Migrate legacy layout where repo lived directly at $INSTALL_DIR instead of $INSTALL_DIR/app.
+  if [ ! -d "$APP_DIR" ] && [ -f "$INSTALL_DIR/package.json" ] && [ -d "$INSTALL_DIR/src" ]; then
+    warn "Migrando instalação anterior para $APP_DIR..."
+    migrate_stage="$TMP_DIR/legacy-app"
+    mkdir -p "$migrate_stage"
+    for item in "$INSTALL_DIR"/* "$INSTALL_DIR"/.[!.]* "$INSTALL_DIR"/..?*; do
+      [ -e "$item" ] || continue
+      base="$(basename "$item")"
+      [ "$base" = "vendor" ] && continue
+      mv "$item" "$migrate_stage/"
+    done
+    mv "$migrate_stage" "$APP_DIR"
+  fi
 
   if has_cmd git; then
-    if [ -d "$INSTALL_DIR/.git" ]; then
-      info "Atualizando ytm-tui em $INSTALL_DIR..."
-      git -C "$INSTALL_DIR" fetch --depth 1 origin "$REF"
-      git -C "$INSTALL_DIR" reset --hard FETCH_HEAD
+    if [ -d "$APP_DIR/.git" ]; then
+      info "Atualizando ytm-tui em $APP_DIR..."
+      git -C "$APP_DIR" fetch --depth 1 origin "$REF"
+      git -C "$APP_DIR" reset --hard FETCH_HEAD
       ok "Código atualizado ($REF)"
       return 0
     fi
@@ -340,9 +468,9 @@ fetch_source() {
     info "Baixando ytm-tui ($REF) via git..."
     stage_dir="$TMP_DIR/repo"
     git clone --depth 1 --branch "$REF" "$REPO_URL" "$stage_dir"
-    rm -rf "$INSTALL_DIR"
-    mv "$stage_dir" "$INSTALL_DIR"
-    ok "Código baixado em $INSTALL_DIR"
+    rm -rf "$APP_DIR"
+    mv "$stage_dir" "$APP_DIR"
+    ok "Código baixado em $APP_DIR"
     return 0
   fi
 
@@ -366,17 +494,17 @@ fetch_source() {
   done
   [ -n "$extracted_root" ] || die "Não foi possível extrair o código do ytm-tui."
 
-  rm -rf "$INSTALL_DIR"
-  mv "$extracted_root" "$INSTALL_DIR"
-  ok "Código extraído em $INSTALL_DIR"
+  rm -rf "$APP_DIR"
+  mv "$extracted_root" "$APP_DIR"
+  ok "Código extraído em $APP_DIR"
 }
 
 install_js_deps() {
   BUN_BIN="$(find_bun)" || die "Bun não encontrado. Instale o Bun (https://bun.sh) ou rode sem --skip-deps."
   info "Instalando dependências com Bun..."
-  if ! (cd "$INSTALL_DIR" && "$BUN_BIN" install --production --frozen-lockfile); then
+  if ! (cd "$APP_DIR" && "$BUN_BIN" install --production --frozen-lockfile); then
     warn "Fallback para 'bun install --production' sem --frozen-lockfile..."
-    (cd "$INSTALL_DIR" && "$BUN_BIN" install --production)
+    (cd "$APP_DIR" && "$BUN_BIN" install --production)
   fi
   ok "Dependências instaladas"
 }
@@ -384,20 +512,29 @@ install_js_deps() {
 write_launcher() {
   mkdir -p "$BIN_DIR"
   launcher="$BIN_DIR/ytm-tui"
-  q_install_dir="$(sh_quote "$INSTALL_DIR")"
+  q_app_dir="$(sh_quote "$APP_DIR")"
+  q_vendor_bin_dir="$(sh_quote "$VENDOR_BIN_DIR")"
   q_bin_dir="$(sh_quote "$BIN_DIR")"
 
   cat >"$launcher" <<EOF
 #!/usr/bin/env sh
 set -eu
 
-INSTALL_DIR=$q_install_dir
+APP_DIR=$q_app_dir
+VENDOR_BIN_DIR=$q_vendor_bin_dir
 BIN_DIR=$q_bin_dir
 
 case ":\${PATH:-}:" in
   *":\$BIN_DIR:"*) ;;
   *) PATH="\$BIN_DIR:\${PATH:-}" ;;
 esac
+
+if [ -d "\$VENDOR_BIN_DIR" ]; then
+  case ":\${PATH:-}:" in
+    *":\$VENDOR_BIN_DIR:"*) ;;
+    *) PATH="\${PATH:-}:\$VENDOR_BIN_DIR" ;;
+  esac
+fi
 
 BUN_BIN=""
 if command -v bun >/dev/null 2>&1; then
@@ -408,13 +545,15 @@ elif [ -n "\${BUN_INSTALL:-}" ] && [ -x "\$BUN_INSTALL/bin/bun" ]; then
 elif [ -x "\$HOME/.bun/bin/bun" ]; then
   BUN_BIN="\$HOME/.bun/bin/bun"
   PATH="\$HOME/.bun/bin:\$PATH"
+elif [ -x "\$VENDOR_BIN_DIR/bun" ]; then
+  BUN_BIN="\$VENDOR_BIN_DIR/bun"
 else
   printf 'ytm-tui: bun não encontrado. Reinstale com o install.sh ou adicione bun ao PATH.\n' >&2
   exit 1
 fi
 
 export PATH
-exec "\$BUN_BIN" "\$INSTALL_DIR/src/index.ts" "\$@"
+exec "\$BUN_BIN" "\$APP_DIR/src/index.ts" "\$@"
 EOF
 
   chmod +x "$launcher"
@@ -422,7 +561,7 @@ EOF
 }
 
 print_next_steps() {
-  printf '\n%bInstalação concluída!%b\n' "${C_GREEN}${C_BOLD}" "${C_RESET}"
+  printf '\n%bInstalação concluída (sem sudo)!%b\n' "${C_GREEN}${C_BOLD}" "${C_RESET}"
 
   case ":${PATH:-}:" in
     *":$BIN_DIR:"*)
@@ -481,6 +620,7 @@ do_uninstall() {
 
 main() {
   parse_args "$@"
+  init_paths
 
   if [ "$ACTION" = "uninstall" ]; then
     do_uninstall
@@ -490,7 +630,7 @@ main() {
   detect_os
   TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t ytm-tui)"
 
-  info "Instalando ytm-tui ($OS/$ARCH)..."
+  info "Instalando ytm-tui ($OS/$ARCH, sem sudo)..."
   ensure_dependencies
   fetch_source
   install_js_deps

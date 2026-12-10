@@ -45,12 +45,12 @@ winget install Oven-sh.Bun mpv-player.mpv-CI.MSVC yt-dlp.yt-dlp
 brew install oven-sh/bun/bun mpv yt-dlp
 ```
 
-### Linux (instalador rápido)
+### Linux (instalador rápido, sem `sudo`)
 ```bash
 curl -fsSL https://diuliano.com/ytmusic/install.sh | sh
 ```
 
-O script detecta o gerenciador de pacotes da distro (`apt`, `dnf`, `pacman`, `zypper`, `apk`, `xbps`), instala `mpv`, `yt-dlp` (binário oficial atualizado) e `Bun` se faltarem, baixa o projeto em `~/.local/share/ytm-tui` e cria o comando `ytm-tui` em `~/.local/bin/ytm-tui`.
+O instalador roda **100% no espaço do usuário (sem `sudo` e sem FUSE)**: se `mpv`, `yt-dlp` ou `Bun` ainda não estiverem instalados, ele baixa versões portáteis oficiais (`mpv` AnyLinux AppImage extraído, `yt-dlp` standalone e `Bun`), instala o projeto em `~/.local/share/ytm-tui` e cria o comando `ytm-tui` em `~/.local/bin/ytm-tui`.
 
 Depois basta rodar:
 ```bash
