@@ -1,0 +1,20 @@
+{
+  "name": "ytm-tui",
+  "version": "0.1.0",
+  "description": "YouTube Music player for the terminal, built with OpenTUI",
+  "type": "module",
+  "private": true,
+  "bin": { "ytm-tui": "src/index.ts" },
+  "scripts": {
+    "start": "bun src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.9.17"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  }
+}
